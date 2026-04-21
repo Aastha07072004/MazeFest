@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Maze Game | MazeFest</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="maze.core.js"></script>
+</head>
+<body>
+
+<header>
+  <h1 class="logo">Maze<span>Fest</span></h1>
+</header>
+
+<main class="generator">
+  <h2>🎮 Play Maze Game</h2>
+
+  <div class="controls">
+    <label>Shape:</label>
+    <select id="shape">
+      <option>Square</option>
+      <option>Rectangle</option>
+      <option>Circle</option>
+      <option>Hexagon</option>
+      <option>Pentagon</option>
+    </select>
+
+    <label>Difficulty:</label>
+    <select id="algo">
+      <option value="prim">Easy</option>
+      <option value="kruskal">Medium</option>
+      <option value="backtrack">Hard</option>
+    </select>
+
+    <label>Size:</label>
+    <select id="size">
+      <option value="10">Small</option>
+      <option value="15">Medium</option>
+      <option value="25">Large</option>
+    </select>
+
+    <button id="startGame">Start Game</button>
+  </div>
+
+  <h3 id="timer">⏱ Time: 0</h3>
+
+  <canvas id="mazeCanvas" width="700" height="700"></canvas>
+</main>
+
+<script>
+let player;
+let grid, mask, rows, cols;
+let cellSize;
+let entry, exit;
+let timeLeft;
+let timerInterval;
+
+// 🎯 START GAME
+document.getElementById("startGame").onclick = () => {
+  const shape = document.getElementById("shape").value;
+  const algo = document.getElementById("algo").value;
+  const size = parseInt(document.getElementById("size").value);
+
+  // TIMER
+  if (algo === "prim") timeLeft = 30;
+  else if (algo === "kruskal") timeLeft = 45;
+  else timeLeft = 60;
+
+  startTimer();
+
+  // ✅ Generate maze
+  const result = generateMaze(algo, shape, size, false, true);
+
+  grid = result.grid;
+  mask = result.mask;
+  rows = result.rows;
+  cols = result.cols;
+  cellSize = result.cellSize;
+
+  entry = result.entry;
+  exit = result.exit;
+
+  // ✅ Player starts at entry
+  player = { ...entry };
+
+  drawGame();
+};
+
+// ⏱ TIMER
+function startTimer() {
+  clearInterval(timerInterval);
+  timerInterval = setInterval(() => {
+    timeLeft--;
+    document.getElementById("timer").innerText = "⏱ Time: " + timeLeft;
+
+    if (timeLeft <= 0) {
+      clearInterval(timerInterval);
+      const choice = confirm("⛔ Time Up!\nOK = Try Again\nCancel = Exit");
+
+      if (choice) {
+        document.getElementById("startGame").click();
+      } else {
+        window.location.href = "index.html";
+      }
+    }
+  }, 1000);
+}
+
+// 🎮 PLAYER MOVEMENT
+document.addEventListener("keydown", (e) => {
+  if (!grid) return;
+
+  const { r, c } = player;
+
+  if (e.key === "ArrowUp" && !grid[r][c].walls[0]) player.r--;
+  if (e.key === "ArrowRight" && !grid[r][c].walls[1]) player.c++;
+  if (e.key === "ArrowDown" && !grid[r][c].walls[2]) player.r++;
+  if (e.key === "ArrowLeft" && !grid[r][c].walls[3]) player.c--;
+
+  // Prevent going outside mask
+  if (!mask[player.r]?.[player.c]) {
+    player = { r, c };
+  }
+
+  drawGame();
+
+  // ✅ WIN CONDITION
+  if (player.r === exit.r && player.c === exit.c) {
+    clearInterval(timerInterval);
+    const choice = confirm("🎉 You Win!\nOK = Play Again\nCancel = Exit");
+
+    if (choice) {
+      document.getElementById("startGame").click();
+    } else {
+      window.location.href = "index.html";
+    }
+  }
+});
+
+// 🎨 DRAW GAME
+function drawGame() {
+  const canvas = document.getElementById("mazeCanvas");
+  const ctx = canvas.getContext("2d");
+
+  const shape = document.getElementById("shape").value;
+
+  // ✅ Draw maze with entry & exit arrows
+  drawMaze(ctx, grid, cols, rows, cellSize, mask, shape, entry, exit);
+
+  // ✅ Center offset
+  let offsetX = (canvas.width - cols * cellSize) / 2;
+  let offsetY = (canvas.height - rows * cellSize) / 2;
+
+  // 🔵 Draw player
+  ctx.fillStyle = "blue";
+  ctx.beginPath();
+  ctx.arc(
+    offsetX + player.c * cellSize + cellSize / 2,
+    offsetY + player.r * cellSize + cellSize / 2,
+    cellSize / 3,
+    0,
+    Math.PI * 2
+  );
+  ctx.fill();
+}
+</script>
+
+</body>
+</html>

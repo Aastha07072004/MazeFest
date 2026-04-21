@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Square Maze | MazeFest</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="maze.core.js"></script>
+</head>
+<body>
+<main class="generator">
+  <h2>🟩 Square Maze Generator</h2>
+  <div class="controls">
+<span id="timer" style="margin-left:10px;font-weight:bold;"></span>
+    <label>Difficulty:</label>
+    <select id="algo">
+      <option value="prim">Easy</option>
+      <option value="kruskal">Medium</option>
+      <option value="backtrack">Hard</option>
+    </select>
+    <label>Size:</label>
+    <select id="size">
+      <option value="6">6×6</option>
+      <option value="10">10×10</option>
+      <option value="15">15×15</option>
+    </select>
+    <label><input type="checkbox" id="solution"> Show Solution</label>
+    <button id="generate">Generate</button>
+    <button id="download">Download PNG</button>
+  </div>
+  <canvas id="mazeCanvas" width="600" height="600"></canvas>
+</main>
+
+<script>
+const shape = "Square";
+generateMaze("prim", shape, 10, false);
+document.getElementById("generate").onclick = () =>
+  generateMaze(
+    document.getElementById("algo").value,
+    shape,
+    parseInt(document.getElementById("size").value),
+    document.getElementById("solution").checked
+  );
+document.getElementById("download").onclick = () => {
+  const link = document.createElement("a");
+  link.download = `${shape.toLowerCase()}-maze.png`;
+  link.href = document.getElementById("mazeCanvas").toDataURL();
+  link.click();
+};
+</script>
+</body>
+</html>

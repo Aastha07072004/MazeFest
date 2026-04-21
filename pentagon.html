@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>MazeFest — Pentagon Maze</title>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;600&family=Luckiest+Guy&display=swap" rel="stylesheet">
+<style>
+body {
+  margin: 0;
+  font-family: Rubik, sans-serif;
+  background: linear-gradient(180deg,#1e3a8a,#312e81);
+  color: #fff;
+  text-align: center;
+}
+h1 {
+  font-family: "Luckiest Guy", cursive;
+  font-size: 58px;
+  margin: 20px 0 0;
+}
+.controls {margin: 14px 0;}
+select,button,label {
+  font-size: 16px; padding:8px 10px; margin:0 6px;
+  border-radius:8px; border:none;
+}
+button {cursor:pointer; font-weight:bold;}
+#mazeCanvas {
+  background:#fff; border-radius:20px; border:6px solid #000;
+  margin:20px auto; display:block;
+}
+</style>
+</head>
+<body>
+<h1>MAZEFEST</h1>
+<p>Pentagon Maze Generator</p>
+
+<div class="controls">
+  Difficulty:
+  <select id="difficulty">
+    <option value="prim">Easy</option>
+    <option value="kruskal">Medium</option>
+    <option value="backtrack" selected>Hard</option>
+  </select>
+  Size:
+  <select id="size">
+    <option value="15">15×15</option>
+    <option value="25" selected>25×25</option>
+    <option value="35">35×35</option>
+  </select>
+  <label><input type="checkbox" id="showSol"> Show Solution</label>
+  <button id="generateBtn">Generate</button>
+  <button id="downloadBtn">Download PNG</button>
+</div>
+
+<canvas id="mazeCanvas" width="700" height="700"></canvas>
+
+<script>
+const canvas=document.getElementById('mazeCanvas');
+const ctx=canvas.getContext('2d');
+document.getElementById('generateBtn').onclick=generate;
+document.getElementById('downloadBtn').onclick=()=>{
+  const a=document.createElement('a');
+  a.download='pentagon_maze.png';
+  a.href=canvas.toDataURL('image/png');
+  a.click();
+};
+
+function generate(){
+  const algo=document.getElementById('difficulty').value;
+  const size=parseInt(document.getElementById('size').value);
+  const show=document.getElementById('showSol').checked;
+  makePentagonMaze(algo,size,show);
+}
+
+// ✅ fixed geometric pentagon mask
+function makePentMask(cols,rows){
+  const mask=Array.from({length:rows},()=>Array(cols).fill(false));
+  const cx=cols/2,cy=rows/2;
+  const r=Math.min(cols,rows)/2 - 1;
+  const vertices=[];
+  const offset=-Math.PI/2; // point at top
+  for(let i=0;i<5;i++){
+    const angle=offset+(i*2*Math.PI/5);
+    vertices.push([cx+r*Math.cos(angle), cy+r*Math.sin(angle)]);
+  }
+  function inside(x,y){
+    let inside=false;
+    for(let i=0,j=vertices.length-1;i<vertices.length;j=i++){
+      const xi=vertices[i][0],yi=vertices[i][1];
+      const xj=vertices[j][0],yj=vertices[j][1];
+      const intersect=((yi>y)!=(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi);
+      if(intersect) inside=!inside;
+    }
+    return inside;
+  }
+  for(let y=0;y<rows;y++){
+    for(let x=0;x<cols;x++){
+      if(inside(x,y)) mask[y][x]=true;
+    }
+  }
+  return mask;
+}
+
+function makePentagonMaze(algo,size,show){
+  const cols=size,rows=size;
+  const cell=Math.floor((canvas.width-100)/cols);
+  const ox=(canvas.width-cols*cell)/2;
+  const oy=(canvas.height-rows*cell)/2;
+  const mask=makePentMask(cols,rows);
+  const grid=[...Array(rows)].map(()=>[...Array(cols)].map(()=>({v:false,w:[1,1,1,1]})));
+
+  if(!mask.flat().some(Boolean)){
+    ctx.fillStyle="#f00";
+    ctx.font="24px Rubik";
+    ctx.fillText("Mask too small!", canvas.width/2-80, canvas.height/2);
+    return;
+  }
+
+  if(algo==='prim')prim(grid,cols,rows,mask);
+  else if(algo==='kruskal')kruskal(grid,cols,rows,mask);
+  else backtrack(grid,cols,rows,mask);
+
+  const mid=Math.floor(rows/2);
+  let left=null,right=null;
+  for(let c=0;c<cols;c++){if(mask[mid][c]){left=c;break;}}
+  for(let c=cols-1;c>=0;c--){if(mask[mid][c]){right=c;break;}}
+
+  const entry=[mid,left];
+  const exit=[mid,right];
+  if(entry[1]!=null) grid[entry[0]][entry[1]].w[3]=0;
+  if(exit[1]!=null) grid[exit[0]][exit[1]].w[1]=0;
+
+  const path=findPath(grid,mask,entry,exit);
+  draw(grid,cols,rows,cell,ox,oy,mask,entry,exit,path,show);
+}
+
+function prim(g,c,r,m){
+  const w=[];
+  const s=[Math.floor(r/2),Math.floor(c/2)];
+  if(!m[s[0]][s[1]]) return;
+  g[s[0]][s[1]].v=true;
+  add(...s);
+  while(w.length){
+    const i=Math.floor(Math.random()*w.length);
+    const [y,x,d]=w.splice(i,1)[0];
+    const [ny,nx]=nb(y,x,d);
+    if(inB(ny,nx,r,c)&&m[ny][nx]&&!g[ny][nx].v){
+      g[y][x].w[d]=0; g[ny][nx].w[(d+2)%4]=0; g[ny][nx].v=true; add(ny,nx);
+    }
+  }
+  function add(y,x){for(let d=0;d<4;d++){const [ny,nx]=nb(y,x,d);if(inB(ny,nx,r,c)&&!g[ny][nx].v&&m[ny][nx])w.push([y,x,d]);}}
+}
+function kruskal(g,c,r,m){
+  const p=[...Array(r*c)].map((_,i)=>i);
+  const f=i=>p[i]==i?i:(p[i]=f(p[i]));
+  const u=(a,b)=>p[f(a)]=f(b);
+  const e=[];
+  for(let y=0;y<r;y++)for(let x=0;x<c;x++){
+    if(!m[y][x])continue;
+    if(y<r-1&&m[y+1][x])e.push([[y,x],[y+1,x],2]);
+    if(x<c-1&&m[y][x+1])e.push([[y,x],[y,x+1],1]);
+  }
+  e.sort(()=>Math.random()-0.5);
+  for(const[[y1,x1],[y2,x2],d]of e){
+    const i1=y1*c+x1,i2=y2*c+x2;
+    if(f(i1)!=f(i2)){
+      u(i1,i2);
+      g[y1][x1].w[d]=0; g[y2][x2].w[(d+2)%4]=0;
+    }
+  }
+}
+function backtrack(g,c,r,m){
+  const s=[Math.floor(r/2),Math.floor(c/2)];
+  if(!m[s[0]][s[1]]) return;
+  const st=[s];
+  g[s[0]][s[1]].v=true;
+  const dirs=[[-1,0,0,2],[0,1,1,3],[1,0,2,0],[0,-1,3,1]];
+  while(st.length){
+    const [y,x]=st.at(-1);
+    const n=[];
+    for(const[dy,dx,w1,w2]of dirs){
+      const ny=y+dy,nx=x+dx;
+      if(inB(ny,nx,r,c)&&!g[ny][nx].v&&m[ny][nx]) n.push([ny,nx,w1,w2]);
+    }
+    if(n.length){
+      const[nr,nc,w1,w2]=n[Math.floor(Math.random()*n.length)];
+      g[y][x].w[w1]=0; g[nr][nc].w[w2]=0;
+      g[nr][nc].v=true; st.push([nr,nc]);
+    } else st.pop();
+  }
+}
+
+function findPath(g,m,start,end){
+  const [sr,sc]=start,[er,ec]=end;
+  if(sr==null||sc==null||er==null||ec==null) return [];
+  const rows=g.length,cols=g[0].length;
+  const q=[[sr,sc]],visited=Array.from({length:rows},()=>Array(cols).fill(false));
+  const parent=Array.from({length:rows},()=>Array(cols).fill(null));
+  visited[sr][sc]=true;
+  const dirs=[[-1,0,0],[0,1,1],[1,0,2],[0,-1,3]];
+  while(q.length){
+    const [y,x]=q.shift();
+    if(y===er&&x===ec) break;
+    for(const[dy,dx,w]of dirs){
+      const ny=y+dy,nx=x+dx;
+      if(inB(ny,nx,rows,cols)&&m[ny][nx]&&!g[y][x].w[w]&&!visited[ny][nx]){
+        visited[ny][nx]=true;
+        parent[ny][nx]=[y,x];
+        q.push([ny,nx]);
+      }
+    }
+  }
+  if(!visited[er][ec]) return [];
+  const path=[]; let cur=[er,ec];
+  while(cur){path.push(cur);cur=parent[cur[0]][cur[1]];}
+  return path.reverse();
+}
+
+function draw(g,c,r,cell,ox,oy,m,entry,exit,path,show){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.strokeStyle="#000"; ctx.lineWidth=2;
+  for(let y=0;y<r;y++){
+    for(let x=0;x<c;x++){
+      if(!m[y][x])continue;
+      const X=ox+x*cell,Y=oy+y*cell,W=g[y][x].w;
+      if(W[0])L(X,Y,X+cell,Y);
+      if(W[1])L(X+cell,Y,X+cell,Y+cell);
+      if(W[2])L(X+cell,Y+cell,X,Y+cell);
+      if(W[3])L(X,Y+cell,X,Y);
+    }
+  }
+  ctx.stroke();
+  if(show&&path.length){
+    ctx.beginPath();
+    ctx.strokeStyle="#00f"; ctx.lineWidth=5;
+    for(let i=0;i<path.length;i++){
+      const [r0,c0]=path[i];
+      const x=ox+c0*cell+cell/2,y=oy+r0*cell+cell/2;
+      if(i===0)ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+  }
+  drawArrows(entry,exit,cell,ox,oy);
+}
+function drawArrows(entry,exit,cell,ox,oy){
+  const cy=oy+entry[0]*cell+cell/2;
+  ctx.fillStyle="green";
+  ctx.beginPath(); ctx.moveTo(20,cy); ctx.lineTo(40,cy-10); ctx.lineTo(40,cy+10); ctx.fill();
+  ctx.fillStyle="red";
+  ctx.beginPath(); ctx.moveTo(canvas.width-20,cy); ctx.lineTo(canvas.width-40,cy-10); ctx.lineTo(canvas.width-40,cy+10); ctx.fill();
+}
+
+function inB(r,c,R,C){return r>=0&&c>=0&&r<R&&c<C;}
+function nb(r,c,d){return d==0?[r-1,c]:d==1?[r,c+1]:d==2?[r+1,c]:[r,c-1];}
+function L(x1,y1,x2,y2){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();}
+window.onload=generate;
+</script>
+</body>
+</html>

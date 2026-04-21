@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MazeFest — Circular Maze</title>
+  <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;500;700&family=Luckiest+Guy&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg1:#2b3aa8;
+      --bg2:#1f2a6f;
+      --card:#ffffff;
+      --accent:#f97316;
+    }
+    html,body{height:100%;margin:0;font-family:Rubik,Arial,Helvetica,sans-serif;background:linear-gradient(180deg,var(--bg1),var(--bg2));color:#fff}
+    .topbar{padding:20px 12px;text-align:center}
+    h1{font-family: "Luckiest Guy", cursive;margin:6px 0;font-size:44px;color:#fff}
+    .controls{display:flex;gap:12px;justify-content:center;align-items:center;padding:12px 8px}
+    select,label{font-size:16px;padding:6px 8px;border-radius:8px}
+    button{padding:8px 14px;border-radius:10px;border:0;background:#fff;color:#111;font-weight:700;cursor:pointer}
+    .wrap{display:flex;justify-content:center;padding-bottom:40px}
+    .card{background:var(--card);color:#111;border-radius:14px;padding:18px;max-width:820px;width:92%;box-shadow:0 12px 40px rgba(0,0,0,0.3)}
+    canvas{display:block;margin:18px auto;border-radius:14px;background:#fff}
+    .legend{display:flex;justify-content:center;gap:20px;color:#fff;margin-top:6px}
+    .note{max-width:820px;margin:12px auto;color:#fff;text-align:center}
+    input[type="checkbox"]{transform:scale(1.15);margin-right:6px}
+    @media (max-width:700px){h1{font-size:34px}.controls{flex-wrap:wrap}}
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>MAZEFEST</h1>
+    <div style="font-weight:600;opacity:0.95">Circular Maze Generator</div>
+  </div>
+
+  <div class="controls">
+    <label>Difficulty:
+      <select id="difficulty">
+        <option value="prim">Easy (Prim)</option>
+        <option value="kruskal">Medium (Kruskal)</option>
+        <option value="backtrack">Hard (Backtracker)</option>
+      </select>
+    </label>
+
+    <label>Size:
+      <select id="size">
+        <option value="15">15×15</option>
+        <option value="25" selected>25×25</option>
+        <option value="35">35×35</option>
+      </select>
+    </label>
+
+    <label style="display:flex;align-items:center"><input type="checkbox" id="showSol"> Show Solution</label>
+
+    <button id="generateBtn">Generate</button>
+    <button id="downloadBtn">Download PNG</button>
+  </div>
+
+  <div class="wrap">
+    <div class="card">
+      <canvas id="mazeCanvas" width="700" height="700"></canvas>
+    </div>
+  </div>
+
+  <div class="note">Entry → <span style="color:green;font-weight:700">green</span> &nbsp; Exit → <span style="color:red;font-weight:700">red</span>. The maze is carved only inside the circular mask (outside cells are ignored).</div>
+
+  <script>
+  // ====== CONFIG / UI HOOKS ======
+  const canvas = document.getElementById('mazeCanvas');
+  const ctx = canvas.getContext('2d', {alpha:false});
+  const difficulty = document.getElementById('difficulty');
+  const sizeSel = document.getElementById('size');
+  const showSolCheckbox = document.getElementById('showSol');
+  const genBtn = document.getElementById('generateBtn');
+  const downloadBtn = document.getElementById('downloadBtn');
+
+  genBtn.addEventListener('click', () => {
+    const algo = difficulty.value;
+    const size = parseInt(sizeSel.value,10);
+    const showSol = showSolCheckbox.checked;
+    generateAndDraw(algo, size, showSol);
+  });
+
+  downloadBtn.addEventListener('click', () => {
+    const link = document.createElement('a');
+    link.download = `circle-maze-${difficulty.value}-${sizeSel.value}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  });
+
+  // Generate on load once
+  window.addEventListener('load', ()=> genBtn.click());
+
+  // ====== MAIN FLOW ======
+  function generateAndDraw(algo, gridSize, showSolution) {
+    // Grid size = gridSize x gridSize (square). We'll mask to circle.
+    const cols = gridSize, rows = gridSize;
+    // compute cell size to fit in canvas with padding
+    const padding = 36; // outer padding inside canvas
+    const avail = Math.min(canvas.width, canvas.height) - padding*2;
+    const cell = Math.floor(avail / Math.max(cols, rows));
+    // center offset
+    const totalW = cell * cols, totalH = cell * rows;
+    const offsetX = Math.round((canvas.width - totalW)/2);
+    const offsetY = Math.round((canvas.height - totalH)/2);
+
+    // Build mask (circle)
+    const mask = buildCircleMask(cols, rows);
+
+    // Initialize grid cells
+    const grid = Array.from({length:rows}, ()=> Array.from({length:cols}, ()=> ({
+      visited:false, walls:[true,true,true,true] // top,right,bottom,left
+    })));
+
+    // Run algorithm only on masked cells
+    if (algo === 'prim') primMaze(grid, cols, rows, mask);
+    else if (algo === 'kruskal') kruskalMaze(grid, cols, rows, mask);
+    else backtrackMaze(grid, cols, rows, mask);
+
+    // Find entry (leftmost masked in middle row) and exit (rightmost masked in middle row)
+    const midRow = Math.floor(rows/2);
+    let entryCol = null, exitCol = null;
+    for (let c=0;c<cols;c++) if(mask[midRow][c]) { entryCol = c; break; }
+    for (let c=cols-1;c>=0;c--) if(mask[midRow][c]) { exitCol = c; break; }
+    if (entryCol === null || exitCol === null) {
+      // fallback: search any row for first/last masked
+      outer:
+      for (let r=0;r<rows;r++){
+        for (let c=0;c<cols;c++){
+          if(mask[r][c]){ entryCol=c; break outer; }
+        }
+      }
+      outer2:
+      for (let r=rows-1;r>=0;r--){
+        for (let c=cols-1;c>=0;c--){
+          if(mask[r][c]){ exitCol=c; break outer2; }
+        }
+      }
+      // set midRow to approximate rows/2
+    }
+
+    // Ensure the entry/exit cells exist and open the walls to outside
+    const entryR = midRow, entryC = entryCol;
+    const exitR = midRow, exitC = exitCol;
+    // open left wall of entry (wall index 3) unless cell is already outside mask neighbor.
+    if (entryC !== null) grid[entryR][entryC].walls[3] = false;
+    if (exitC !== null) grid[exitR][exitC].walls[1] = false;
+
+    // Ensure solvable
+    ensureSolvable(grid, rows, cols, mask, [entryR,entryC], [exitR,exitC]);
+
+    // Draw background (decorative gradient) and then the maze
+    drawBackground();
+    drawMaze(grid, cols, rows, cell, offsetX, offsetY, mask);
+
+    // If showSolution requested, compute and draw path
+    if (showSolution) {
+      const path = findSolutionPath(grid, mask, [entryR,entryC],[exitR,exitC]);
+      if (path) drawSolutionPath(path, cell, offsetX, offsetY);
+    }
+
+    // Draw entry/exit arrows (green left, red right)
+    drawEntryExitArrows(entryR, entryC, exitR, exitC, cell, offsetX, offsetY);
+  }
+
+  // ====== MASK (circle) ======
+  function buildCircleMask(cols, rows){
+    const mask = Array.from({length:rows}, ()=> Array(cols).fill(false));
+    const cx = (cols-1)/2, cy = (rows-1)/2;
+    const r = Math.min(cols,rows)/2 - 0.5; // radius in cell units
+    for (let y=0;y<rows;y++){
+      for (let x=0;x<cols;x++){
+        const dx = x - cx, dy = y - cy;
+        if (Math.sqrt(dx*dx + dy*dy) <= r) mask[y][x] = true;
+      }
+    }
+    return mask;
+  }
+
+  // ====== ALGORITHMS ======
+  // PRIM
+  function primMaze(grid, cols, rows, mask){
+    const walls = [];
+    // find a starting masked cell: center if possible
+    const sr = Math.floor(rows/2), sc = Math.floor(cols/2);
+    const start = mask[sr][sc] ? [sr,sc] : findAnyMasked(mask);
+    if (!start) return;
+    const [r0,c0] = start;
+    grid[r0][c0].visited = true;
+    addWalls(r0,c0);
+
+    while(walls.length){
+      const i = Math.floor(Math.random()*walls.length);
+      const [r,c,dir] = walls.splice(i,1)[0];
+      const [nr,nc] = neighbor(r,c,dir);
+      if (!inBounds(nr,nc,rows,cols)) continue;
+      if (!mask[nr][nc]) continue;
+      if (!grid[nr][nc].visited){
+        grid[r][c].walls[dir] = false;
+        grid[nr][nc].walls[(dir+2)%4] = false;
+        grid[nr][nc].visited = true;
+        addWalls(nr,nc);
+      }
+    }
+
+    // small randomness to open more loops for easy difficulty
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        if (!mask[r][c]) continue;
+        if (Math.random() < 0.25){
+          const d = Math.floor(Math.random()*4);
+          const [nr,nc] = neighbor(r,c,d);
+          if (inBounds(nr,nc,rows,cols) && mask[nr][nc]){
+            grid[r][c].walls[d] = false;
+            grid[nr][nc].walls[(d+2)%4] = false;
+          }
+        }
+      }
+    }
+
+    function addWalls(r,c){
+      for (let d=0; d<4; d++){
+        const [nr,nc] = neighbor(r,c,d);
+        if (inBounds(nr,nc,rows,cols) && !grid[nr][nc].visited && mask[nr][nc]) walls.push([r,c,d]);
+      }
+    }
+  }
+
+  // KRUSKAL
+  function kruskalMaze(grid, cols, rows, mask){
+    const parent = new Array(rows*cols).fill(0).map((_,i)=>i);
+    function find(i){ return parent[i]===i?i:(parent[i]=find(parent[i])); }
+    function union(a,b){ parent[find(a)] = find(b); }
+
+    const edges = [];
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        if (!mask[r][c]) continue;
+        if (r < rows-1 && mask[r+1][c]) edges.push([[r,c],[r+1,c],2]);
+        if (c < cols-1 && mask[r][c+1]) edges.push([[r,c],[r,c+1],1]);
+      }
+    }
+    shuffle(edges);
+    for (const e of edges){
+      const [[r1,c1],[r2,c2],dir] = e;
+      const i1 = r1*cols + c1, i2 = r2*cols + c2;
+      if (find(i1) !== find(i2)){
+        union(i1,i2);
+        grid[r1][c1].walls[dir] = false;
+        grid[r2][c2].walls[(dir+2)%4] = false;
+      }
+    }
+
+    // small random openings
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        if (!mask[r][c]) continue;
+        if (Math.random() < 0.08){
+          const d = Math.floor(Math.random()*4);
+          const [nr,nc] = neighbor(r,c,d);
+          if (inBounds(nr,nc,rows,cols) && mask[nr][nc]){
+            grid[r][c].walls[d] = false;
+            grid[nr][nc].walls[(d+2)%4] = false;
+          }
+        }
+      }
+    }
+  }
+
+  // BACKTRACK
+  function backtrackMaze(grid, cols, rows, mask){
+    // find start
+    const start = findAnyMasked(mask) || [0,0];
+    const stack = [start];
+    grid[start[0]][start[1]].visited = true;
+
+    while(stack.length){
+      const [r,c] = stack[stack.length-1];
+      const neighbors = [];
+      const dirs = [[-1,0,0,2],[0,1,1,3],[1,0,2,0],[0,-1,3,1]];
+      for (const [dr,dc,w1,w2] of dirs){
+        const nr = r+dr, nc = c+dc;
+        if (inBounds(nr,nc,rows,cols) && !grid[nr][nc].visited && mask[nr][nc]) neighbors.push([nr,nc,w1,w2]);
+      }
+      if (neighbors.length){
+        const idx = Math.floor(Math.random()*neighbors.length);
+        const [nr,nc,w1,w2] = neighbors[idx];
+        grid[r][c].walls[w1] = false;
+        grid[nr][nc].walls[w2] = false;
+        grid[nr][nc].visited = true;
+        stack.push([nr,nc]);
+      } else stack.pop();
+    }
+  }
+
+  // ====== DRAWING ======
+  function drawBackground(){
+    // orange gradient tile inside canvas (centered)
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    // decorative rounded rectangle border area
+    const pad = 20;
+    const w = canvas.width - pad*2, h = canvas.height - pad*2;
+    // draw white rounded rect with subtle border (but keep stroke dark)
+    ctx.fillStyle = "#ffffff";
+    roundRect(ctx,pad,pad,w,h,16,true,false);
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = "#0b1220";
+    roundRect(ctx,pad,pad,w,h,16,false,true);
+  }
+
+  function drawMaze(grid, cols, rows, cell, offsetX, offsetY, mask){
+    // draw cell walls
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+    ctx.lineWidth = Math.max(2, Math.round(cell * 0.08)); // thicker walls for visibility
+    ctx.strokeStyle = "#0b1220";
+    ctx.lineCap = 'square';
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        if (!mask[r][c]) continue;
+        const x = c*cell, y = r*cell;
+        const w = grid[r][c].walls;
+        // top
+        if (w[0]) line(x,y,x+cell,y);
+        // right
+        if (w[1]) line(x+cell,y,x+cell,y+cell);
+        // bottom
+        if (w[2]) line(x+cell,y+cell,x,y+cell);
+        // left
+        if (w[3]) line(x,y+cell,x,y);
+      }
+    }
+    ctx.restore();
+
+    function line(x1,y1,x2,y2){ ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); }
+  }
+
+  // Draw blue solution path (list of [r,c])
+  function drawSolutionPath(path, cell, offsetX, offsetY){
+    if (!path || path.length===0) return;
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+    ctx.lineWidth = Math.max(6, Math.round(cell*0.18));
+    ctx.strokeStyle = '#0b6bff';
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i=0;i<path.length;i++){
+      const [r,c] = path[i];
+      const x = c*cell + cell/2, y = r*cell + cell/2;
+      if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawEntryExitArrows(entryR, entryC, exitR, exitC, cell, offsetX, offsetY){
+    // left (entry)
+    if (entryC !== null){
+      const x = offsetX + (entryC * cell);
+      const y = offsetY + (entryR * cell) + cell/2;
+      drawTri(x-12,y, -1, 'green');
+    }
+    if (exitC !== null){
+      const x2 = offsetX + (exitC * cell) + cell;
+      const y2 = offsetY + (exitR * cell) + cell/2;
+      drawTri(x2+12,y2, 1, 'red');
+    }
+
+    function drawTri(cx,cy,dir,color){
+      ctx.save();
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      if (dir < 0) {
+        ctx.moveTo(cx+8, cy-12); ctx.lineTo(cx+8, cy+12); ctx.lineTo(cx-8, cy); 
+      } else {
+        ctx.moveTo(cx-8, cy-12); ctx.lineTo(cx-8, cy+12); ctx.lineTo(cx+8, cy);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // ====== SOLUTION SEARCH ======
+  function findSolutionPath(grid, mask, start, goal){
+    const rows = grid.length, cols = grid[0].length;
+    const visited = Array.from({length:rows}, ()=> Array(cols).fill(false));
+    const parent = Array.from({length:rows}, ()=> Array(cols).fill(null));
+    const stack = [start];
+    visited[start[0]][start[1]] = true;
+    while(stack.length){
+      const [r,c] = stack.pop();
+      if (r===goal[0] && c===goal[1]) break;
+      const dirs = [[-1,0,0],[0,1,1],[1,0,2],[0,-1,3]];
+      for (const [dr,dc,w] of dirs){
+        const nr=r+dr, nc=c+dc;
+        if (!inBounds(nr,nc,rows,cols)) continue;
+        if (!mask[nr][nc]) continue;
+        if (visited[nr][nc]) continue;
+        // can we move? check there is NO wall between r,c and nr,nc
+        if (!grid[r][c].walls[w]) {
+          visited[nr][nc] = true;
+          parent[nr][nc] = [r,c];
+          stack.push([nr,nc]);
+        }
+      }
+    }
+    // build path
+    if (!visited[goal[0]][goal[1]]) return null;
+    const path = [];
+    let cur = [goal[0],goal[1]];
+    while(cur){
+      path.push(cur);
+      const p = parent[cur[0]][cur[1]];
+      cur = p;
+    }
+    return path.reverse();
+  }
+
+  // ====== ENSURE SOLVABLE (union-find) ======
+  function ensureSolvable(grid, rows, cols, mask, start, goal){
+    // If already connected, OK
+    const total = rows*cols;
+    const parent = new Array(total).fill(0).map((_,i)=>i);
+    function find(i){ return parent[i]===i?i:(parent[i]=find(parent[i])); }
+    function union(a,b){ parent[find(a)] = find(b); }
+
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        if (!mask[r][c]) continue;
+        const idx = r*cols + c;
+        if (!grid[r][c].walls[1] && c<cols-1 && mask[r][c+1]) union(idx, r*cols + (c+1));
+        if (!grid[r][c].walls[2] && r<rows-1 && mask[r+1][c]) union(idx, (r+1)*cols + c);
+      }
+    }
+    const sIdx = start[0]*cols + start[1];
+    const gIdx = goal[0]*cols + goal[1];
+    if (find(sIdx) === find(gIdx)) return; // already connected
+
+    // otherwise, break some walls inside mask to connect regions until connected
+    const candidates = [];
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        if (!mask[r][c]) continue;
+        if (c<cols-1 && mask[r][c+1] && grid[r][c].walls[1]) candidates.push([r,c,1]);
+        if (r<rows-1 && mask[r+1][c] && grid[r][c].walls[2]) candidates.push([r,c,2]);
+      }
+    }
+    shuffle(candidates);
+    for (const [r,c,dir] of candidates){
+      if (find(sIdx) === find(gIdx)) break;
+      const a = r*cols + c;
+      const nb = dir===1 ? (r*cols + (c+1)) : ((r+1)*cols + c);
+      if (find(a) !== find(nb)){
+        // open wall
+        grid[r][c].walls[dir] = false;
+        const [nr,nc] = dir===1 ? [r,c+1] : [r+1,c];
+        grid[nr][nc].walls[(dir+2)%4] = false;
+        union(a, nb);
+      }
+    }
+  }
+
+  // ====== UTILS ======
+  function inBounds(r,c,rows,cols){ return r>=0 && r<rows && c>=0 && c<cols; }
+  function neighbor(r,c,d){
+    if (d===0) return [r-1,c];
+    if (d===1) return [r,c+1];
+    if (d===2) return [r+1,c];
+    return [r,c-1];
+  }
+  function findAnyMasked(mask){
+    for (let r=0;r<mask.length;r++){
+      for (let c=0;c<mask[0].length;c++){
+        if (mask[r][c]) return [r,c];
+      }
+    }
+    return null;
+  }
+  function shuffle(a){ for (let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+  function roundRect(ctx,x,y,w,h,r, fill, stroke){
+    if (typeof r === 'undefined') r=5;
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+    if (fill) ctx.fill();
+    if (stroke) ctx.stroke();
+  }
+
+  </script>
+</body>
+</html>
+
+
